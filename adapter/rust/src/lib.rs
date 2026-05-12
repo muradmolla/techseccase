@@ -8,6 +8,7 @@ mod models;
 /// Process a batch of raw NDJSON loan rows.
 /// Returns (normalized_rows, validation_events, profiling_stats) as Python objects.
 #[pyfunction]
+#[pyo3(signature = (raw_rows, loan_type, known_loan_ids=None))]
 fn process_rows(
     py: Python<'_>,
     raw_rows: Vec<String>,
@@ -56,7 +57,7 @@ fn process_rows(
         "profiling": stats,
     });
 
-    Ok(pythonize::pythonize(py, &result)?)
+    Ok(pythonize::pythonize(py, &result)?.into())
 }
 
 #[pymodule]

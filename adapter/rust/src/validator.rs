@@ -16,7 +16,7 @@ pub fn validate_and_normalize(
 ) -> (Vec<Value>, Option<Value>) {
     let mut events: Vec<Value> = Vec::new();
     let mut norm = row.clone();
-    let mut has_error = false;
+    let has_error = false;
 
     let is_payment = loan_type.ends_with("_payment");
 

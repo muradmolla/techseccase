@@ -14,10 +14,10 @@ WORKDIR /app
 COPY api/requirements.txt /app/requirements.txt
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Build Rust extension
+# Build Rust extension into a wheel and install it
 COPY adapter/rust /app/adapter/rust
 WORKDIR /app/adapter/rust
-RUN pip install maturin && maturin develop --release
+RUN maturin build --release && pip install --no-cache-dir target/wheels/*.whl
 
 WORKDIR /app
 
