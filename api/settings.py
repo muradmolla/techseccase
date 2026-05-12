@@ -73,3 +73,18 @@ STATIC_URL = "/static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
+
+# ── Bank Simulator endpoints ──────────────────────────────────────────────────
+BANK001_URL = os.environ.get("BANK001_URL", "http://bank001:8001")
+BANK001_API_KEY = os.environ.get("BANK001_API_KEY", "bank001-secret-key")
+BANK002_URL = os.environ.get("BANK002_URL", "http://bank002:8002")
+BANK002_API_KEY = os.environ.get("BANK002_API_KEY", "bank002-secret-key")
+BANK003_URL = os.environ.get("BANK003_URL", "http://bank003:8003")
+BANK003_API_KEY = os.environ.get("BANK003_API_KEY", "bank003-secret-key")
+
+# ── Tenant API keys (used by the Django login endpoint to issue JWTs) ─────────
+BANK_API_KEYS = {
+    "BANK001": os.environ.get("BANK001_TENANT_KEY", "tenant-bank001-key"),
+    "BANK002": os.environ.get("BANK002_TENANT_KEY", "tenant-bank002-key"),
+    "BANK003": os.environ.get("BANK003_TENANT_KEY", "tenant-bank003-key"),
+}

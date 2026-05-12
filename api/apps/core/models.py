@@ -30,6 +30,8 @@ class SyncAudit(models.Model):
     payment_count = models.IntegerField(null=True)
     warning_count = models.IntegerField(default=0)
     error_message = models.TextField(blank=True)
+    loan_profiling = models.JSONField(default=dict, blank=True)
+    payment_profiling = models.JSONField(default=dict, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
