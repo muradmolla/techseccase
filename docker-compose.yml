@@ -26,8 +26,6 @@ services:
       BANK_API_KEY: bank001-secret-key
       BANK_PORT: "8001"
       BANK_DATA_DIR: /app/data
-    volumes:
-      - ./data/bank001:/app/data
     ports:
       - "8001:8001"
     healthcheck:
@@ -44,8 +42,6 @@ services:
       BANK_API_KEY: bank002-secret-key
       BANK_PORT: "8002"
       BANK_DATA_DIR: /app/data
-    volumes:
-      - ./data/bank002:/app/data
     ports:
       - "8002:8002"
     healthcheck:
@@ -62,8 +58,6 @@ services:
       BANK_API_KEY: bank003-secret-key
       BANK_PORT: "8003"
       BANK_DATA_DIR: /app/data
-    volumes:
-      - ./data/bank003:/app/data
     ports:
       - "8003:8003"
     healthcheck:
