@@ -1,0 +1,121 @@
+version: "3.9"
+
+services:
+  # ── PostgreSQL (single container, two logical DBs) ──────────────────────────
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-teamsec}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-teamsec_dev}
+      POSTGRES_MULTIPLE_DATABASES: metadata_db,warehouse_db
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./infra/postgres/init-multiple-dbs.sh:/docker-entrypoint-initdb.d/init-multiple-dbs.sh:ro
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-teamsec}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # ── Bank Simulators ──────────────────────────────────────────────────────────
+  bank001:
+    build:
+      context: ./external_bank
+    environment:
+      BANK_ID: BANK001
+      BANK_API_KEY: bank001-secret-key
+      BANK_PORT: "8001"
+      BANK_DATA_DIR: /app/data
+    volumes:
+      - ./data/bank001:/app/data
+    ports:
+      - "8001:8001"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8001/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  bank002:
+    build:
+      context: ./external_bank
+    environment:
+      BANK_ID: BANK002
+      BANK_API_KEY: bank002-secret-key
+      BANK_PORT: "8002"
+      BANK_DATA_DIR: /app/data
+    volumes:
+      - ./data/bank002:/app/data
+    ports:
+      - "8002:8002"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8002/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  bank003:
+    build:
+      context: ./external_bank
+    environment:
+      BANK_ID: BANK003
+      BANK_API_KEY: bank003-secret-key
+      BANK_PORT: "8003"
+      BANK_DATA_DIR: /app/data
+    volumes:
+      - ./data/bank003:/app/data
+    ports:
+      - "8003:8003"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8003/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ── Django API + Adapter ─────────────────────────────────────────────────────
+  api:
+    build:
+      context: .
+      dockerfile: api/Dockerfile
+    environment:
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:-dev-secret-change-me}
+      DJANGO_DEBUG: ${DJANGO_DEBUG:-True}
+      DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:-localhost,127.0.0.1}
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+      POSTGRES_USER: ${POSTGRES_USER:-teamsec}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-teamsec_dev}
+      METADATA_DB_NAME: ${METADATA_DB_NAME:-metadata_db}
+      WAREHOUSE_DB_NAME: ${WAREHOUSE_DB_NAME:-warehouse_db}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-dev-jwt-secret}
+      JWT_ALGORITHM: ${JWT_ALGORITHM:-HS256}
+      BANK001_URL: http://bank001:8001
+      BANK001_API_KEY: bank001-secret-key
+      BANK002_URL: http://bank002:8002
+      BANK002_API_KEY: bank002-secret-key
+      BANK003_URL: http://bank003:8003
+      BANK003_API_KEY: bank003-secret-key
+    volumes:
+      - ./adapter:/app/adapter
+      - ./api:/app/api
+      - ./warehouse:/app/warehouse
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      bank001:
+        condition: service_healthy
+      bank002:
+        condition: service_healthy
+      bank003:
+        condition: service_healthy
+    command: >
+      sh -c "python manage.py migrate --database=default &&
+             python manage.py migrate --database=warehouse &&
+             gunicorn api.wsgi:application --bind 0.0.0.0:8000 --workers 2 --timeout 300"
+
+volumes:
+  postgres_data:
