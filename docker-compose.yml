@@ -1,5 +1,3 @@
-version: "3.9"
-
 services:
   # ── PostgreSQL (single container, two logical DBs) ──────────────────────────
   postgres:
@@ -97,6 +95,9 @@ services:
       BANK002_API_KEY: bank002-secret-key
       BANK003_URL: http://bank003:8003
       BANK003_API_KEY: bank003-secret-key
+      BANK001_TENANT_KEY: ${BANK001_TENANT_KEY:-tenant-bank001-key}
+      BANK002_TENANT_KEY: ${BANK002_TENANT_KEY:-tenant-bank002-key}
+      BANK003_TENANT_KEY: ${BANK003_TENANT_KEY:-tenant-bank003-key}
     volumes:
       - ./adapter:/app/adapter
       - ./api:/app/api
@@ -113,9 +114,18 @@ services:
       bank003:
         condition: service_healthy
     command: >
-      sh -c "python manage.py migrate --database=default &&
-             python manage.py migrate --database=warehouse &&
+      sh -c "python api/manage.py migrate --database=default &&
+             python api/manage.py migrate --database=warehouse &&
              gunicorn api.wsgi:application --bind 0.0.0.0:8000 --workers 2 --timeout 300"
+
+  # ── React Frontend ───────────────────────────────────────────────────────────
+  frontend:
+    build:
+      context: ./frontend
+    ports:
+      - "80:80"
+    depends_on:
+      - api
 
 volumes:
   postgres_data:
