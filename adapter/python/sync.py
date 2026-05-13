@@ -5,7 +5,7 @@ Flow:
   1. Open one DB transaction
   2. DELETE old tenant/loan_type rows (invisible to other connections until COMMIT)
   3. Stream NDJSON → Rust (validate/normalise/profile) → INSERT chunk directly into production tables
-  4. Query loan IDs from production table (within same transaction) for cross-file check
+  4. Accumulate validated loan IDs in-memory (Python list → Rust HashSet) for cross-file check
   5. Same for payments
   6. COMMIT — or ROLLBACK on any error, which restores old rows via MVCC
 
@@ -61,6 +61,7 @@ def run_sync(tenant_id: str, loan_type: str, last_snapshot_id: str | None = None
 
         loan_events: list[dict] = []
         loan_profiling: dict = {}
+        known_loan_ids: list[str] = []
 
         for chunk in _iter_chunks(stream_loans(bank_id, loan_type), CHUNK_SIZE):
             result = _process(chunk, f"{loan_type.lower()}_loan", known_loan_ids=None)
@@ -69,9 +70,10 @@ def run_sync(tenant_id: str, loan_type: str, last_snapshot_id: str | None = None
             loan_events.extend(result["events"])
             _merge_profiling(loan_profiling, result.get("profiling", {}))
             _insert(conn, "warehouse_loanrecord", tenant_id, loan_type, result["rows"])
-
-        # Cross-file IDs come from the DB within the transaction — no Python accumulator
-        known_loan_ids = _fetch_loan_ids(conn, tenant_id, loan_type)
+            for row in result["rows"]:
+                lid = row.get("loan_account_number")
+                if lid:
+                    known_loan_ids.append(lid)
 
         # ── Pass 2: replace payments ───────────────────────────────────────────
         with conn.cursor() as cur:
@@ -124,15 +126,6 @@ def _insert(conn, table: str, tenant_id: str, loan_type: str, rows: list[dict]) 
         )
 
 
-def _fetch_loan_ids(conn, tenant_id: str, loan_type: str) -> list[str]:
-    with conn.cursor() as cur:
-        cur.execute(
-            "SELECT data->>'loan_account_number' FROM warehouse_loanrecord"
-            " WHERE tenant_id=%s AND loan_type=%s",
-            [tenant_id, loan_type],
-        )
-        return [row[0] for row in cur.fetchall() if row[0]]
-
 
 def _counts(conn, tenant_id: str, loan_type: str) -> tuple[int, int]:
     with conn.cursor() as cur:
@@ -147,6 +140,7 @@ def _counts(conn, tenant_id: str, loan_type: str) -> tuple[int, int]:
         )
         pays = cur.fetchone()[0]
     return loans, pays
+
 
 
 # ── Processing ─────────────────────────────────────────────────────────────────
