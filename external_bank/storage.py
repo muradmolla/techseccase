@@ -80,7 +80,6 @@ class Store:
         with _lock:
             self._data["datasets"][key] = rows
             bump_snapshot(self._data)
-            save(self._data_dir, self._data)
 
     def patch_dataset(self, key: str, rows: list[dict]) -> None:
         """Append/replace rows by loan_account_number."""
@@ -92,4 +91,3 @@ class Store:
                     existing[lid] = row
             self._data["datasets"][key] = list(existing.values())
             bump_snapshot(self._data)
-            save(self._data_dir, self._data)
