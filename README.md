@@ -13,10 +13,23 @@ Banka web servislerinden kredi portföyü verisi çeken, doğrulayan, normalize 
 cp .env.example .env
 
 # 2. Tüm servisleri derle ve başlat
-docker compose up --build
+make build
 
 # 3. Arayüzü aç
 open http://localhost
+```
+
+Diğer sık kullanılan komutlar:
+
+```bash
+make up          # Servisleri başlat (yeniden derleme olmadan)
+make down        # Servisleri durdur
+make restart     # Yeniden başlat
+make logs        # Tüm servis loglarını izle
+make logs-api    # Yalnızca API logları
+make purge-db    # Tüm veritabanı ve volume'ları sil (temiz başlangıç)
+make shell-api   # API container'ına bash
+make shell-db    # metadata_db psql shell
 ```
 
 | Servis | Adres | Açıklama |
@@ -91,15 +104,25 @@ CREATE POLICY tenant_isolation_loan
 ## Testleri Çalıştırma
 
 ```bash
-# Tüm testler
-docker compose run --rm api pytest tests/ -v
+make test           # Tüm testler (large_file hariç)
+make test-api       # Yalnızca REST API endpoint testleri
+make test-file      # 200 MB dosya testi (uzun sürer)
 
-# Belirli bir test dosyası
-docker compose run --rm api pytest tests/test_sync.py -v
-
-# Belirli bir test
-docker compose run --rm api pytest tests/test_sync.py::TestLargeFile -v
+make test-k k=TestSync                              # Belirli bir sınıf
+make test-k k=TestSync::test_sync_empty_bank_returns_ok  # Belirli bir test
 ```
+
+### Test Dosyaları
+
+| Dosya | Ne test eder |
+|---|---|
+| `test_api.py` | Tüm REST endpoint'leri: auth, sync, data, profiling, audit, validation events, bank proxy |
+| `test_tenant_isolation.py` | Tenant izolasyonu — çapraz tenant erişim engeli |
+| `test_atomic_replacement.py` | Atomik snapshot değişimi |
+| `test_data_preservation.py` | Hatalı sync sonrası eski verinin korunması |
+| `test_cross_file_validation.py` | Ödeme → kredi çapraz dosya doğrulaması |
+| `test_loan_types.py` | RETAIL ve COMMERCIAL bağımsızlığı |
+| `test_large_file.py` | 200 MB dosya yönetimi |
 
 ---
 

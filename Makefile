@@ -43,5 +43,12 @@ shell-warehouse:
 test:
 	docker compose run --rm api pytest tests/ -v -m "not large_file"
 
+test-api:
+	docker compose run --rm api pytest tests/test_api.py -v
+
 test-file:
 	docker compose run --rm api pytest tests/test_large_file.py -v -s
+
+# Run a specific test by name, e.g.: make test-k k=TestSync
+test-k:
+	docker compose run --rm api pytest tests/ -v -k "$(k)"
