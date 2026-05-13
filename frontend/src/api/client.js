@@ -37,6 +37,9 @@ const API = {
   login: (tenantId, apiKey) =>
     request('POST', '/api/auth/login', { body: { tenant_id: tenantId, api_key: apiKey } }),
 
+  purgeBank: (bankId, dataset) =>
+    request('POST', '/api/bank/purge', { params: { bank_id: bankId, dataset } }),
+
   uploadCSV: (bankId, dataset, file) => {
     const fd = new FormData();
     fd.append('file', file);

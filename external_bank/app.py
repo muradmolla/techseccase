@@ -100,6 +100,27 @@ async def upload_csv(
     }
 
 
+# ── Admin: purge datasets ─────────────────────────────────────────────────────
+@app.post("/admin/purge", dependencies=[Depends(require_api_key)])
+def purge_datasets(dataset: Optional[str] = Query(None)):
+    valid = {"retail_loans", "retail_payments", "commercial_loans", "commercial_payments"}
+    if dataset is not None:
+        if dataset not in valid:
+            raise HTTPException(status_code=400, detail="invalid dataset name")
+        targets = [dataset]
+    else:
+        targets = list(valid)
+
+    for key in targets:
+        store.replace_dataset(key, [])
+
+    return {
+        "status": "ok",
+        "purged": targets,
+        "snapshot_id": store.snapshot_id,
+    }
+
+
 # ── Admin: patch (simulate update) ────────────────────────────────────────────
 @app.post("/admin/patch", dependencies=[Depends(require_api_key)])
 async def patch_dataset(request: Request, dataset: str = Query(...)):

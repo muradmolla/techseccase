@@ -86,6 +86,33 @@ class BankUploadProxyView(APIView):
             return Response({"error": f"bank unreachable: {e}"}, status=502)
 
 
+# ── Bank purge proxy ──────────────────────────────────────────────────────────
+class BankPurgeView(APIView):
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        bank_id = request.query_params.get("bank_id", "")
+        dataset = request.query_params.get("dataset") or None
+
+        if bank_id not in VALID_TENANTS:
+            return Response({"error": "bank_id must be BANK001, BANK002, or BANK003"}, status=400)
+
+        url, api_key = _BANK_CFG[bank_id]()
+        params = {}
+        if dataset:
+            params["dataset"] = dataset
+        try:
+            resp = httpx.post(
+                f"{url}/admin/purge",
+                params=params,
+                headers={"X-API-Key": api_key},
+                timeout=30.0,
+            )
+            return Response(resp.json(), status=resp.status_code)
+        except httpx.RequestError as e:
+            return Response({"error": f"bank unreachable: {e}"}, status=502)
+
+
 # ── Sync ──────────────────────────────────────────────────────────────────────
 class SyncView(APIView):
     def post(self, request):
