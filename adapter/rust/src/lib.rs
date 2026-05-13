@@ -7,18 +7,14 @@ mod models;
 
 /// Process a batch of raw NDJSON loan rows.
 /// Returns (normalized_rows, validation_events, profiling_stats) as Python objects.
+/// Cross-file checks (payment → loan reference) are handled by the Python pipeline layer.
 #[pyfunction]
-#[pyo3(signature = (raw_rows, loan_type, known_loan_ids=None))]
+#[pyo3(signature = (raw_rows, loan_type))]
 fn process_rows(
     py: Python<'_>,
     raw_rows: Vec<String>,
     loan_type: &str,
-    known_loan_ids: Option<Vec<String>>,
 ) -> PyResult<PyObject> {
-    let known = known_loan_ids
-        .map(|ids| ids.into_iter().collect::<std::collections::HashSet<_>>())
-        .unwrap_or_default();
-
     let mut normalized: Vec<serde_json::Value> = Vec::with_capacity(raw_rows.len());
     let mut events: Vec<serde_json::Value> = Vec::new();
     let mut profiler = profiler::Profiler::new();
@@ -39,7 +35,7 @@ fn process_rows(
         };
 
         let (row_events, maybe_norm) =
-            validator::validate_and_normalize(&parsed, loan_type, &known, line_no + 1);
+            validator::validate_and_normalize(&parsed, loan_type, line_no + 1);
 
         events.extend(row_events);
 

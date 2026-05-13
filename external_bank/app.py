@@ -86,10 +86,11 @@ async def upload_csv(
     if dataset not in ("retail_loans", "retail_payments", "commercial_loans", "commercial_payments"):
         raise HTTPException(status_code=400, detail="invalid dataset name")
 
-    content = await file.read()
-    text = content.decode("utf-8-sig")  # handle BOM
-    reader = csv.DictReader(io.StringIO(text), delimiter=";")
+    # Stream-parse directly — avoids loading 200 MB as a Python str
+    wrapper = io.TextIOWrapper(file.file, encoding="utf-8-sig")
+    reader = csv.DictReader(wrapper, delimiter=";")
     rows = [dict(row) for row in reader]
+    wrapper.detach()  # don't close the underlying UploadFile on GC
 
     store.replace_dataset(dataset, rows)
     return {

@@ -2,6 +2,12 @@ services:
   # ── PostgreSQL (single container, two logical DBs) ──────────────────────────
   postgres:
     image: postgres:16-alpine
+    command: >
+      postgres
+      -c wal_buffers=64MB
+      -c checkpoint_completion_target=0.9
+      -c max_wal_size=2GB
+      -c shared_buffers=256MB
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-teamsec}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-teamsec_dev}

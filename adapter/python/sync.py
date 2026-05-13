@@ -4,14 +4,18 @@ Sync orchestrator — transactional streaming ETL.
 Flow:
   1. Open one DB transaction
   2. DELETE old tenant/loan_type rows (invisible to other connections until COMMIT)
-  3. Stream NDJSON → Rust (validate/normalise/profile) → INSERT chunk directly into production tables
-  4. Accumulate validated loan IDs in-memory (Python list → Rust HashSet) for cross-file check
-  5. Same for payments
-  6. COMMIT — or ROLLBACK on any error, which restores old rows via MVCC
+  3. Stream NDJSON → Rust (validate/normalise/profile) → COPY chunk into production tables
+  4. Accumulate validated loan IDs in a Python set for cross-file check (Pass 2)
+  5. COMMIT — or ROLLBACK on any error, which restores old rows via MVCC
 
 Memory budget: one chunk (CHUNK_SIZE rows) at a time in Python.
+  - Events: only WARN/ERROR kept; INFO discarded; warnings capped at MAX_WARNINGS.
+  - known_loan_ids: Python set (O(1) lookup); never copied into Rust.
 """
 
+import csv as _csv
+import datetime as _dt
+import io as _io
 import json
 import time
 import uuid
@@ -24,6 +28,7 @@ from .fetcher import get_metadata, stream_loans, stream_payments
 logger = logging.getLogger(__name__)
 
 CHUNK_SIZE = 500
+MAX_WARNINGS = 50
 
 try:
     import adapter_core
@@ -65,21 +70,29 @@ def run_sync(tenant_id: str, loan_type: str, last_snapshot_id: str | None = None
             )
         t_loans_delete = time.perf_counter()
 
-        loan_events: list[dict] = []
+        loan_warnings: list[dict] = []
+        loan_warn_count = 0
         loan_profiling: dict = {}
-        known_loan_ids: list[str] = []
+        known_loan_ids: set[str] = set()
 
         for chunk in _iter_chunks(stream_loans(bank_id, loan_type), CHUNK_SIZE):
-            result = _process(chunk, f"{loan_type.lower()}_loan", known_loan_ids=None)
+            result = _process(chunk, f"{loan_type.lower()}_loan")
             if _has_errors(result):
-                raise SyncError("Loan validation failed", result["events"])
-            loan_events.extend(result["events"])
+                raise SyncError(
+                    "Loan validation failed",
+                    [e for e in result["events"] if e.get("severity") == "ERROR"],
+                )
+            for e in result["events"]:
+                if e.get("severity") == "WARN":
+                    loan_warn_count += 1
+                    if len(loan_warnings) < MAX_WARNINGS:
+                        loan_warnings.append(e)
             _merge_profiling(loan_profiling, result.get("profiling", {}))
             _insert(conn, "warehouse_loanrecord", tenant_id, loan_type, result["rows"])
             for row in result["rows"]:
                 lid = row.get("loan_account_number")
                 if lid:
-                    known_loan_ids.append(lid)
+                    known_loan_ids.add(lid)
 
         t_loans_done = time.perf_counter()
 
@@ -91,16 +104,43 @@ def run_sync(tenant_id: str, loan_type: str, last_snapshot_id: str | None = None
             )
         t_pays_delete = time.perf_counter()
 
-        pay_events: list[dict] = []
+        pay_warnings: list[dict] = []
+        pay_warn_count = 0
         pay_profiling: dict = {}
 
         for chunk in _iter_chunks(stream_payments(bank_id, loan_type), CHUNK_SIZE):
-            result = _process(chunk, f"{loan_type.lower()}_payment", known_loan_ids=known_loan_ids)
+            result = _process(chunk, f"{loan_type.lower()}_payment")
             if _has_errors(result):
-                raise SyncError("Payment validation failed", result["events"])
-            pay_events.extend(result["events"])
+                raise SyncError(
+                    "Payment validation failed",
+                    [e for e in result["events"] if e.get("severity") == "ERROR"],
+                )
+
+            # Cross-file check: every payment must reference a known loan ID.
+            # Done here with a Python set — avoids passing 1.4M IDs into Rust per chunk.
+            cross_errors = []
+            valid_rows = []
+            for row in result["rows"]:
+                lid = row.get("loan_account_number")
+                if lid not in known_loan_ids:
+                    cross_errors.append({
+                        "severity": "ERROR",
+                        "field": "loan_account_number",
+                        "message": "payment references loan_account_number that does not exist",
+                        "raw_value": lid or "",
+                    })
+                else:
+                    valid_rows.append(row)
+            if cross_errors:
+                raise SyncError("Payment validation failed", cross_errors)
+
+            for e in result["events"]:
+                if e.get("severity") == "WARN":
+                    pay_warn_count += 1
+                    if len(pay_warnings) < MAX_WARNINGS:
+                        pay_warnings.append(e)
             _merge_profiling(pay_profiling, result.get("profiling", {}))
-            _insert(conn, "warehouse_paymentrecord", tenant_id, loan_type, result["rows"])
+            _insert(conn, "warehouse_paymentrecord", tenant_id, loan_type, valid_rows)
 
         t_pays_done = time.perf_counter()
 
@@ -124,17 +164,15 @@ def run_sync(tenant_id: str, loan_type: str, last_snapshot_id: str | None = None
         "counts_ms":           ms(t_pays_done, t_counts),
     }
 
-    all_events = loan_events + pay_events
-    warnings = [e for e in all_events if e.get("severity") == "WARN"]
-
+    all_warnings = loan_warnings + pay_warnings
     return {
         "status": "ok",
         "job_id": job_id,
         "snapshot_id": current_snapshot,
         "loan_count": loan_count,
         "payment_count": pay_count,
-        "warning_count": len(warnings),
-        "warnings": warnings[:50],
+        "warning_count": loan_warn_count + pay_warn_count,
+        "warnings": all_warnings,
         "profiling": {"loans": loan_profiling, "payments": pay_profiling},
         "timing": timing,
     }
@@ -145,14 +183,19 @@ def run_sync(tenant_id: str, loan_type: str, last_snapshot_id: str | None = None
 def _insert(conn, table: str, tenant_id: str, loan_type: str, rows: list[dict]) -> None:
     if not rows:
         return
-    placeholders = ",".join(["(%s,%s,%s::jsonb,NOW())"] * len(rows))
-    params = [v for row in rows for v in (tenant_id, loan_type, json.dumps(row, ensure_ascii=False))]
+    now = _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%d %H:%M:%S.%f+00")
+    buf = _io.StringIO()
+    writer = _csv.writer(buf)
+    for row in rows:
+        writer.writerow([tenant_id, loan_type, json.dumps(row, ensure_ascii=False), now])
+    buf.seek(0)
     with conn.cursor() as cur:
-        cur.execute(
-            f'INSERT INTO "{table}" (tenant_id, loan_type, data, created_at) VALUES {placeholders}',
-            params,
+        # COPY generates ~3× less WAL than multi-row INSERT for large batches;
+        # cur.cursor is the raw psycopg2 cursor behind Django's CursorWrapper.
+        cur.cursor.copy_expert(
+            f'COPY "{table}" (tenant_id, loan_type, data, created_at) FROM STDIN WITH (FORMAT csv)',
+            buf,
         )
-
 
 
 def _counts(conn, tenant_id: str, loan_type: str) -> tuple[int, int]:
@@ -170,7 +213,6 @@ def _counts(conn, tenant_id: str, loan_type: str) -> tuple[int, int]:
     return loans, pays
 
 
-
 # ── Processing ─────────────────────────────────────────────────────────────────
 
 def _iter_chunks(lines_iter, size: int):
@@ -184,10 +226,10 @@ def _iter_chunks(lines_iter, size: int):
         yield chunk
 
 
-def _process(lines: list[str], loan_type: str, known_loan_ids: list[str] | None) -> dict:
+def _process(lines: list[str], loan_type: str) -> dict:
     if RUST_AVAILABLE:
-        return adapter_core.process_rows(lines, loan_type, known_loan_ids)
-    return _python_fallback(lines, loan_type, known_loan_ids)
+        return adapter_core.process_rows(lines, loan_type)
+    return _python_fallback(lines, loan_type)
 
 
 def _has_errors(result: dict) -> bool:
@@ -208,7 +250,7 @@ def _bank_for_tenant(tenant_id: str) -> str:
     return bank
 
 
-def _python_fallback(lines: list[str], loan_type: str, known_loan_ids: list[str] | None) -> dict:
+def _python_fallback(lines: list[str], loan_type: str) -> dict:
     rows, events = [], []
     for i, line in enumerate(lines):
         try:
