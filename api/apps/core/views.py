@@ -41,13 +41,12 @@ class LoginView(APIView):
         if not expected_key or api_key != expected_key:
             return Response({"error": "invalid credentials"}, status=401)
 
+        now = datetime.datetime.now(datetime.timezone.utc)
         payload = {
             "sub": tenant_id,
             "tenant_id": tenant_id,
-            "exp": datetime.datetime.utcnow() + datetime.timedelta(
-                minutes=settings.JWT_ACCESS_TOKEN_EXPIRE_MINUTES
-            ),
-            "iat": datetime.datetime.utcnow(),
+            "exp": now + datetime.timedelta(minutes=settings.JWT_ACCESS_TOKEN_EXPIRE_MINUTES),
+            "iat": now,
         }
         token = jwt.encode(payload, settings.JWT_SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
         return Response({"access_token": token, "tenant_id": tenant_id})
