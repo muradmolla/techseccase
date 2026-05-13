@@ -156,6 +156,7 @@ class SyncView(APIView):
             audit.warning_count = result.get("warning_count", 0)
             audit.loan_profiling = profiling.get("loans", {})
             audit.payment_profiling = profiling.get("payments", {})
+            audit.sync_timing = result.get("timing", {})
             audit.save()
 
             _save_events(audit, result.get("warnings", []))
@@ -244,7 +245,8 @@ class SyncAuditView(APIView):
             return Response({"error": "forbidden"}, status=403)
         audits = SyncAudit.objects.filter(tenant_id=tenant_id).values(
             "job_id", "loan_type", "status", "snapshot_id",
-            "loan_count", "payment_count", "warning_count", "error_message", "created_at"
+            "loan_count", "payment_count", "warning_count", "error_message",
+            "sync_timing", "created_at"
         )[:50]
         return Response(list(audits))
 

@@ -13,6 +13,7 @@ Memory budget: one chunk (CHUNK_SIZE rows) at a time in Python.
 """
 
 import json
+import time
 import uuid
 import logging
 
@@ -40,10 +41,14 @@ def run_sync(tenant_id: str, loan_type: str, last_snapshot_id: str | None = None
     bank_id = _bank_for_tenant(tenant_id)
     job_id = uuid.uuid4().hex
 
+    t0 = time.perf_counter()
+
     meta = get_metadata(bank_id)
     current_snapshot = meta["snapshot_id"]
     if last_snapshot_id and current_snapshot == last_snapshot_id:
         return {"status": "no_changes", "snapshot_id": current_snapshot, "job_id": job_id}
+
+    t_meta = time.perf_counter()
 
     conn = connections["warehouse"]
 
@@ -58,6 +63,7 @@ def run_sync(tenant_id: str, loan_type: str, last_snapshot_id: str | None = None
                 "DELETE FROM warehouse_loanrecord WHERE tenant_id=%s AND loan_type=%s",
                 [tenant_id, loan_type],
             )
+        t_loans_delete = time.perf_counter()
 
         loan_events: list[dict] = []
         loan_profiling: dict = {}
@@ -75,12 +81,15 @@ def run_sync(tenant_id: str, loan_type: str, last_snapshot_id: str | None = None
                 if lid:
                     known_loan_ids.append(lid)
 
+        t_loans_done = time.perf_counter()
+
         # ── Pass 2: replace payments ───────────────────────────────────────────
         with conn.cursor() as cur:
             cur.execute(
                 "DELETE FROM warehouse_paymentrecord WHERE tenant_id=%s AND loan_type=%s",
                 [tenant_id, loan_type],
             )
+        t_pays_delete = time.perf_counter()
 
         pay_events: list[dict] = []
         pay_profiling: dict = {}
@@ -93,9 +102,27 @@ def run_sync(tenant_id: str, loan_type: str, last_snapshot_id: str | None = None
             _merge_profiling(pay_profiling, result.get("profiling", {}))
             _insert(conn, "warehouse_paymentrecord", tenant_id, loan_type, result["rows"])
 
+        t_pays_done = time.perf_counter()
+
         loan_count, pay_count = _counts(conn, tenant_id, loan_type)
+        t_counts = time.perf_counter()
 
         # COMMIT — or ROLLBACK on exception, restoring the deleted rows
+
+    t_end = time.perf_counter()
+
+    def ms(a, b):
+        return round((b - a) * 1000)
+
+    timing = {
+        "total_ms":            ms(t0, t_end),
+        "metadata_ms":         ms(t0, t_meta),
+        "loans_delete_ms":     ms(t_meta, t_loans_delete),
+        "loans_process_ms":    ms(t_loans_delete, t_loans_done),
+        "payments_delete_ms":  ms(t_loans_done, t_pays_delete),
+        "payments_process_ms": ms(t_pays_delete, t_pays_done),
+        "counts_ms":           ms(t_pays_done, t_counts),
+    }
 
     all_events = loan_events + pay_events
     warnings = [e for e in all_events if e.get("severity") == "WARN"]
@@ -109,6 +136,7 @@ def run_sync(tenant_id: str, loan_type: str, last_snapshot_id: str | None = None
         "warning_count": len(warnings),
         "warnings": warnings[:50],
         "profiling": {"loans": loan_profiling, "payments": pay_profiling},
+        "timing": timing,
     }
 
 

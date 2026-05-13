@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowPathIcon } from '@heroicons/react/24/outline';
+import { ArrowPathIcon, ClockIcon, XMarkIcon } from '@heroicons/react/24/outline';
 import { useAuth } from '../context/AuthContext.jsx';
 import API from '../api/client.js';
 import Alert from '../components/Alert.jsx';
@@ -15,6 +15,7 @@ export default function SyncPage() {
   const [syncError, setSyncError] = useState('');
   const [history, setHistory] = useState([]);
   const [loadingHistory, setLoadingHistory] = useState(true);
+  const [timingJob, setTimingJob] = useState(null);
 
   useEffect(() => {
     loadHistory();
@@ -167,11 +168,21 @@ export default function SyncPage() {
                       }
                     </td>
                     <td className="px-4 py-3 text-slate-500 text-xs">{fmtDate(row.created_at)}</td>
-                    <td className="px-4 py-3">
+                    <td className="px-4 py-3 flex items-center gap-3">
                       {row.warning_count > 0 && (
                         <Link to="/validation" className="text-xs text-indigo-600 hover:underline">
                           View events
                         </Link>
+                      )}
+                      {row.sync_timing && Object.keys(row.sync_timing).length > 0 && (
+                        <button
+                          onClick={() => setTimingJob(row)}
+                          className="flex items-center gap-1 text-xs text-slate-500 hover:text-indigo-600 transition-colors"
+                          title="View timing"
+                        >
+                          <ClockIcon className="w-3.5 h-3.5" />
+                          {row.sync_timing.total_ms != null ? `${row.sync_timing.total_ms} ms` : 'Timing'}
+                        </button>
                       )}
                     </td>
                   </tr>
@@ -181,6 +192,11 @@ export default function SyncPage() {
           </div>
         )}
       </div>
+
+      {/* Timing modal */}
+      {timingJob && (
+        <TimingModal job={timingJob} onClose={() => setTimingJob(null)} />
+      )}
     </div>
   );
 }
@@ -190,6 +206,80 @@ function Stat({ label, value, warn }) {
     <div>
       <p className="text-xs text-emerald-600">{label}</p>
       <p className={`text-xl font-bold mt-0.5 ${warn ? 'text-amber-600' : 'text-emerald-900'}`}>{value}</p>
+    </div>
+  );
+}
+
+const TIMING_LABELS = {
+  metadata_ms:         'Bank metadata fetch',
+  loans_delete_ms:     'Delete old loans',
+  loans_process_ms:    'Loans stream + Rust + insert',
+  payments_delete_ms:  'Delete old payments',
+  payments_process_ms: 'Payments stream + Rust + insert',
+  counts_ms:           'Final row counts',
+};
+
+function TimingModal({ job, onClose }) {
+  const t = job.sync_timing ?? {};
+  const phases = Object.entries(TIMING_LABELS)
+    .map(([key, label]) => ({ key, label, ms: t[key] ?? 0 }));
+  const maxMs = Math.max(...phases.map(p => p.ms), 1);
+
+  return (
+    <div
+      className="fixed inset-0 bg-black/40 flex items-center justify-center z-50"
+      onClick={onClose}
+    >
+      <div
+        className="bg-white rounded-2xl shadow-xl w-full max-w-lg mx-4 p-6"
+        onClick={e => e.stopPropagation()}
+      >
+        {/* Header */}
+        <div className="flex items-center justify-between mb-5">
+          <div>
+            <h3 className="text-base font-semibold text-slate-900 flex items-center gap-2">
+              <ClockIcon className="w-4 h-4 text-indigo-500" />
+              Sync timing
+            </h3>
+            <p className="text-xs text-slate-400 mt-0.5 font-mono">{job.loan_type} · {job.job_id}</p>
+          </div>
+          <button onClick={onClose} className="text-slate-400 hover:text-slate-600">
+            <XMarkIcon className="w-5 h-5" />
+          </button>
+        </div>
+
+        {/* Total */}
+        <div className="bg-indigo-50 rounded-xl px-4 py-3 mb-5 flex items-center justify-between">
+          <span className="text-sm font-medium text-indigo-800">Total</span>
+          <span className="text-lg font-bold text-indigo-700 tabular-nums">
+            {t.total_ms != null ? `${t.total_ms} ms` : '—'}
+          </span>
+        </div>
+
+        {/* Phase breakdown */}
+        <div className="space-y-3">
+          {phases.map(({ key, label, ms }) => {
+            const pct = (ms / maxMs) * 100;
+            const isHeavy = ms === Math.max(...phases.map(p => p.ms));
+            return (
+              <div key={key}>
+                <div className="flex justify-between text-xs mb-1">
+                  <span className={`font-medium ${isHeavy ? 'text-slate-800' : 'text-slate-600'}`}>{label}</span>
+                  <span className={`tabular-nums ${isHeavy ? 'text-indigo-700 font-bold' : 'text-slate-500'}`}>
+                    {ms} ms
+                  </span>
+                </div>
+                <div className="h-2 bg-slate-100 rounded-full overflow-hidden">
+                  <div
+                    className={`h-full rounded-full transition-all ${isHeavy ? 'bg-indigo-500' : 'bg-indigo-200'}`}
+                    style={{ width: `${pct}%` }}
+                  />
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
     </div>
   );
 }
