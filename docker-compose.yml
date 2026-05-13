@@ -96,6 +96,8 @@ services:
       - ./adapter:/app/adapter
       - ./api:/app/api
       - ./warehouse:/app/warehouse
+      - ./tests:/app/tests
+      - ./pytest.ini:/app/pytest.ini:ro
     ports:
       - "8000:8000"
     depends_on:

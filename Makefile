@@ -1,4 +1,4 @@
-.PHONY: up down build restart logs purge-db shell-api shell-db test
+.PHONY: up down build restart logs purge-db shell-api shell-db test test-file
 
 # ── Start / stop ──────────────────────────────────────────────────────────────
 up:
@@ -41,4 +41,7 @@ shell-warehouse:
 
 # ── Tests ─────────────────────────────────────────────────────────────────────
 test:
-	docker compose run --rm api pytest tests/ -v
+	docker compose run --rm api pytest tests/ -v -m "not large_file"
+
+test-file:
+	docker compose run --rm api pytest tests/test_large_file.py -v -s
