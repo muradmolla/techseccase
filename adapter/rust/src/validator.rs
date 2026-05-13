@@ -30,10 +30,10 @@ pub fn validate_and_normalize(
     };
 
     // ── Cross-file check for payment rows ──────────────────────────────────
-    if is_payment && !known_loan_ids.is_empty() && !known_loan_ids.contains(&loan_id) {
-        events.push(warn(line_no, "loan_account_number",
-            "payment references unknown loan_account_number", &loan_id));
-        // WARN only by default — still process row
+    if is_payment && !known_loan_ids.contains(&loan_id) {
+        events.push(error(line_no, "loan_account_number",
+            "payment references loan_account_number that does not exist", &loan_id));
+        return (events, None);
     }
 
     // ── Date fields ────────────────────────────────────────────────────────
